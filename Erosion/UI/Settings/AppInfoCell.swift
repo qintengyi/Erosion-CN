@@ -34,7 +34,7 @@ struct AppIconCell: View {
                 .frame(width: 64, height: 64)
                 .background(PlaceholderAppIconCell())
                 .clipShape(.rect(cornerRadius: 18))
-                .glassEffect(.regular, in: .rect(cornerRadius: 18))
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         } else {
             image
                 .resizable()

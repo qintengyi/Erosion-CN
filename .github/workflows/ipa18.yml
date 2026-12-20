@@ -1,0 +1,30 @@
+name: IPA only (iOS 18 port)
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner label"
+        required: false
+        default: "macos-26-intel"
+
+jobs:
+  build:
+    runs-on: ${{ github.event.inputs.runner || 'macos-26-intel' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: xcodebuild -version
+
+      - name: Build
+        run: |
+          chmod +x ipabuild.sh
+          ./ipabuild.sh
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Erosion-iOS18-ipa
+          path: Erosion_*.ipa
+          retention-days: 14

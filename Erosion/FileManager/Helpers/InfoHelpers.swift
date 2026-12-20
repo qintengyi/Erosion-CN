@@ -100,7 +100,10 @@ func metadataID(from data: Data) -> String? {
 }
 
 func readMetaKey(at url: URL, key: String) -> String? {
-    if url.path.contains("/var/mobile/Containers/Shared/AppGroup") && ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 26 {
+    if vrs.majorVersion < 26 {
+        let grant = hd_grant_path(url.path)
+        guard (grant["ok"] as? NSNumber)?.boolValue == true else { return nil }
+    } else if url.path.contains("/var/mobile/Containers/Shared/AppGroup") && vrs.majorVersion == 26 {
         let handle = worse_query(url.path, group, true, false)
         guard handle >= 0 else { return nil }
         do { worse_query_release(handle) }

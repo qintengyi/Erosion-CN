@@ -61,7 +61,7 @@ struct LinkCreditIcon: View {
                 .frame(width: 40, height: 40)
                 .background(Color(.systemGray6))
                 .clipShape(.capsule)
-                .glassEffect(.regular, in: .capsule)
+                .background(.ultraThinMaterial, in: Capsule())
         } else {
             image
                 .resizable()

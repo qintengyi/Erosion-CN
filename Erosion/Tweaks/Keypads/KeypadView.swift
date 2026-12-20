@@ -229,7 +229,7 @@ struct KeypadView: View {
                         .background {
                             Circle()
                                 .fill(Color.clear)
-                                .glassEffect(.clear, in: .circle)
+                                .background(Color.white.opacity(0.10), in: Circle())
                                 .frame(width: 78, height: 78)
                         }
                 } else {
@@ -238,7 +238,7 @@ struct KeypadView: View {
                         .frame(width: 78, height: 78)
                         .foregroundStyle(Color(.label))
                         .fontWeight(.medium)
-                        .glassEffect(.clear.interactive(), in: .circle)
+                        .background(Color.white.opacity(0.14), in: Circle())
                 }
             }
             .frame(width: 80, height: 80)
@@ -298,6 +298,6 @@ struct KeypadButtonStyle: ButtonStyle {
             .frame(width: 75, height: 75)
             .foregroundStyle(Color(.label))
             .fontWeight(.medium)
-            .glassEffect(.clear.tint(isConfirm ? Color.accentColor : Color.clear).interactive(), in: .circle)
+            .background(isConfirm ? Color.accentColor.opacity(0.55) : Color.white.opacity(0.14), in: Circle())
     }
 }

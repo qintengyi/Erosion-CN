@@ -19,7 +19,7 @@ struct ConfirmButtonStyle: ButtonStyle {
                 .frame(maxWidth: .infinity)
                 .padding()
                 .contentShape(.capsule)
-                .glassEffect(.regular.interactive().tint(isEnabled ? .blue : Color.clear), in: .capsule)
+                .background(isEnabled ? Color.blue.opacity(0.28) : Color.white.opacity(0.10), in: Capsule())
         } else {
             configuration.label
                 .buttonStyle(.plain)
@@ -44,7 +44,7 @@ struct ActionButtonStyle: ButtonStyle {
                 .fontWeight(.medium)
                 .padding()
                 .contentShape(.capsule)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .background(.ultraThinMaterial, in: Capsule())
         } else {
             configuration.label
                 .buttonStyle(.plain)

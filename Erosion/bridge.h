@@ -10,6 +10,7 @@
 
 #import "Exploits/bad_query.h"
 #import "Exploits/worse_query.h"
+#import "Exploits/Hotd0gShim.h"
 #import "Exploits/pathleak.h"
 #import "Exploits/CSStoreResolver.h"
 #import "Tweaks/MobileGestalt/MGImageReader.h"

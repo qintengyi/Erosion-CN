@@ -451,7 +451,7 @@ struct QuickActionBackground: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 19.0, *) {
             content
-                .glassEffect(.clear.interactive(), in: .circle)
+                .background(.ultraThinMaterial, in: Circle())
         } else {
             content
                 .background(.ultraThinMaterial, in: .circle)

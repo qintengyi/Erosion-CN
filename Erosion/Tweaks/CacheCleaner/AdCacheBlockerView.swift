@@ -1210,7 +1210,64 @@ struct AdCacheBlockerView: View {
         ],
         "com.cainiao.cnwireless": [
             ("Library/Caches/com.pinterest.PINDiskCache.CNLaunchSplashFileDiskCache", "菜鸟开屏广告缓存 (CNLaunchSplash)", "Cainiao Launch Splash Cache")
+        ],
+        // —— 以下条目由 79 个真机解密 IPA 的二进制字符串反查得到，路径均来自 App 自身的写法 ——
+        "com.qiyi.iphone": [
+            ("Library/.download/adVideo", "爱奇艺广告贴片视频缓存 (隐藏目录)", "iQIYI Ad Video Cache (hidden dir)"),
+            ("Library/.unCompressedAD", "爱奇艺广告素材解压缓存 (隐藏目录)", "iQIYI Uncompressed Ad Cache (hidden dir)"),
+            ("Library/Caches/ad_cache_path", "爱奇艺广告缓存索引", "iQIYI Ad Cache Index"),
+            ("Library/HugeAdCreativeCache", "爱奇艺大尺寸广告素材缓存", "iQIYI Huge Ad Creative Cache"),
+            ("Library/Player/adslog.txt", "爱奇艺播放器广告日志", "iQIYI Player Ad Log")
+        ],
+        "com.motoband": [
+            ("Library/ADDocuments", "摩托邦广告素材目录 (ADDocuments)", "Motoband Ad Documents"),
+            ("Library/ADDocuments/OfflineAD", "摩托邦离线广告素材", "Motoband Offline Ads"),
+            ("Library/ADDocuments/Refresh", "摩托邦开屏广告刷新缓存", "Motoband Ad Refresh Cache"),
+            ("Library/ADM_JS", "摩托邦广告 JS 配置", "Motoband Ad JS Config"),
+            ("Library/MGLaunchAdCache", "摩托邦开屏 (MGLaunchAd) 缓存", "Motoband MGLaunchAd Cache"),
+            ("Library/MGLaunchAdZipCache", "摩托邦开屏素材包缓存", "Motoband MGLaunchAd Zip Cache"),
+            ("Library/MGLaunchAdZipTempCache", "摩托邦开屏素材包临时缓存", "Motoband MGLaunchAd Zip Temp"),
+            ("Library/XHLaunchAdCache", "摩托邦开屏 (XHLaunchAd) 缓存", "Motoband XHLaunchAd Cache")
+        ],
+        "com.hikvision.videogo": [
+            ("Documents/YSAdvSDKCacheImages", "萤石自研广告 SDK 图片缓存", "EZVIZ In-house Ad Images"),
+            ("Documents/YSAdvSDKCacheInfo", "萤石自研广告 SDK 配置缓存", "EZVIZ In-house Ad Info"),
+            ("Library/tencent_gdtmob", "萤石优量汇缓存根目录", "EZVIZ GDT Root"),
+            ("Library/tencent_gdtmob/.gdt", "萤石优量汇内部缓存", "EZVIZ GDT Internal"),
+            ("Library/com.bytedance.buadsdk.root", "萤石穿山甲缓存根目录", "EZVIZ Pangle Root"),
+            ("Library/ubixad", "萤石优比客思聚合广告目录", "EZVIZ Ubix Ad"),
+            ("Documents/com.ubix.mediation.ios", "萤石优比客思聚合配置", "EZVIZ Ubix Mediation")
+        ],
+        "com.kuaishou.nebula": [
+            ("Library/Ad_Documents", "快手极速版广告素材目录", "Kwai Lite Ad Documents")
         ]
+    ]
+
+    // SDK 级通用广告缓存根目录：任何 App 都可能创建，逐个容器都检查一遍（不依赖具体 App 名单）
+    nonisolated private static let sdkCommonAdPaths: [(relPath: String, zh: String, en: String)] = [
+        ("Library/tencent_gdtmob", "优量汇缓存根目录 (GDT)", "GDT Root"),
+        ("Library/tencent_gdtmob/.gdt", "优量汇内部缓存 (GDT)", "GDT Internal"),
+        ("Library/Caches/GDTAdCache", "优量汇广告缓存 (GDTAdCache)", "GDT Ad Cache"),
+        ("Library/Caches/GDTSplashAd", "优量汇开屏缓存 (GDTSplashAd)", "GDT Splash Ad"),
+        ("Library/com.bytedance.buadsdk.root", "穿山甲缓存根目录 (BUAdSDK)", "Pangle Root"),
+        ("Library/Caches/BUAdSDK", "穿山甲广告缓存 (BUAdSDK)", "Pangle Ad Cache"),
+        ("Library/Caches/KSAdSDK", "快手联盟广告缓存", "Kwai Ad Cache"),
+        ("Library/Caches/SigmobAdSDK", "Sigmob 广告缓存", "Sigmob Ad Cache"),
+        ("Library/Caches/AnyThinkSDK", "TopOn 聚合广告缓存", "TopOn Ad Cache"),
+        ("Library/Caches/TradPlusAdSDK", "TradPlus 聚合广告缓存", "TradPlus Ad Cache"),
+        ("Library/Caches/UnityAds", "Unity Ads 缓存", "Unity Ads Cache"),
+        ("Library/Caches/ironSource", "ironSource 广告缓存", "ironSource Cache"),
+        ("Library/Caches/VungleCache", "Vungle 广告缓存", "Vungle Cache"),
+        ("Library/Caches/GoogleMobileAds", "Google AdMob 缓存", "AdMob Cache"),
+        ("Library/Caches/com.applovin.sdk", "AppLovin 广告缓存", "AppLovin Cache"),
+        ("Library/Caches/IMAdCache", "InMobi 广告缓存", "InMobi Cache"),
+        ("Library/Caches/com.chartboost.sdk", "Chartboost 广告缓存", "Chartboost Cache"),
+        ("Library/Caches/Tapjoy", "Tapjoy 广告缓存", "Tapjoy Cache"),
+        ("Library/Caches/MoPub", "MoPub 广告缓存", "MoPub Cache"),
+        ("Library/Caches/com.facebook.ads", "Meta 广告联盟缓存", "Meta Ads Cache"),
+        ("Library/Caches/TTAdSplashSimpleCache", "穿山甲开屏简化缓存", "Pangle Splash Simple Cache"),
+        ("Library/ubixad", "优比客思聚合广告目录", "Ubix Ad"),
+        ("Library/Ad_Documents", "广告素材目录 (Ad_Documents)", "Ad Documents")
     ]
 
     // Critical guard: never touch or descend into iOS launch snapshots, WebKit, cookies, or user downloads
@@ -1329,6 +1386,19 @@ struct AdCacheBlockerView: View {
         "xyadcache": ("小红书广告缓存", "Rednote Ad Cache"),
         "qmadcache": ("QQ音乐广告缓存", "QQ Music Ad Cache"),
         "xmlyadcache": ("喜马拉雅广告缓存", "Ximalaya Ad Cache"),
+        // 实测反查得到：摩托邦 / 萤石云 / 爱奇艺 的真实目录名
+        "addocuments": ("广告素材目录 (ADDocuments)", "Ad Documents"),
+        "ad_documents": ("广告素材目录 (Ad_Documents)", "Ad Documents"),
+        "adm_js": ("广告 JS 配置目录 (ADM_JS)", "Ad JS Config"),
+        "mglaunchadcache": ("MGLaunchAd 开屏缓存", "MGLaunchAd Cache"),
+        "mglaunchadzipcache": ("MGLaunchAd 开屏素材包", "MGLaunchAd Zip Cache"),
+        "mglaunchadziptempcache": ("MGLaunchAd 开屏临时包", "MGLaunchAd Zip Temp"),
+        "ysadvsdkcacheimages": ("自研广告 SDK 图片缓存 (YSAdvSDK)", "In-house Ad Images (YSAdvSDK)"),
+        "ysadvsdkcacheinfo": ("自研广告 SDK 配置缓存 (YSAdvSDK)", "In-house Ad Info (YSAdvSDK)"),
+        "hugeadcreativecache": ("大尺寸广告素材缓存", "Huge Ad Creative Cache"),
+        "ubixad": ("优比客思聚合广告", "Ubix Ad"),
+        "qubixmediation": ("优比客思聚合（mediation）", "Ubix Mediation"),
+        "com.ubix.mediation.ios": ("优比客思聚合配置", "Ubix Mediation Config"),
         "com.pinterest.pindiskcache.cnlaunchsplashfilediskcache": ("菜鸟开屏广告缓存 (CNLaunchSplash)", "Cainiao Launch Splash Cache")
     ]
 
@@ -1348,7 +1418,10 @@ struct AdCacheBlockerView: View {
         "launch_ad.plist": ("启动广告配置 (Plist)", "Launch Ad Config (Plist)"),
         "xhlaunchad.plist": ("XHLaunchAd 配置 (Plist)", "XHLaunchAd Config (Plist)"),
         "ad_splash.plist": ("开屏广告配置 (Plist)", "Ad Splash Config (Plist)"),
-        "wb_ad_cache.plist": ("微博广告配置 (Plist)", "Weibo Ad Config (Plist)")
+        "wb_ad_cache.plist": ("微博广告配置 (Plist)", "Weibo Ad Config (Plist)"),
+        // 实测：爱奇艺把广告缓存索引写成一个无扩展名文件
+        "ad_cache_path": ("广告缓存索引 (ad_cache_path)", "Ad Cache Index (ad_cache_path)"),
+        "adslog.txt": ("播放器广告日志 (adslog.txt)", "Player Ad Log (adslog.txt)")
     ]
 
     private var detectedEntries: [AppAdCacheEntry] {
@@ -2377,6 +2450,27 @@ struct AdCacheBlockerView: View {
         let stdContainerRoot = CSStoreEngine.normalizeVarPath(url.standardizedFileURL.path)
         let appWhitelisted = AdWhitelistStore.shared.isContainerWhitelisted(id: bid, isAppGroup: isAppGroup)
 
+        // Pass A0: SDK 级通用广告缓存根目录（任何 App 都可能用到，逐个容器探测，不依赖 App 名单）
+        for spec in Self.sdkCommonAdPaths {
+            if cancelFlag.isCancelled { return nil }
+            let candidateURL = url.appendingPathComponent(spec.relPath)
+            let canon = CSStoreEngine.normalizeVarPath(candidateURL.standardizedFileURL.path)
+            guard !seenCanonicalItems.contains(canon),
+                  let item = inspectMatchedAdTarget(
+                    targetURL: candidateURL,
+                    containerRootStd: stdContainerRoot,
+                    sdkZH: spec.zh,
+                    sdkEN: spec.en,
+                    isCustomRule: false,
+                    isContainerWhitelisted: appWhitelisted,
+                    cancelFlag: cancelFlag
+                  ) else {
+                continue
+            }
+            seenCanonicalItems.insert(canon)
+            items.append(item)
+        }
+
         // Pass A: Curated per-app known ad paths (Data/Application)
         if !isAppGroup, let specificSpecs = appSpecificAdPaths[bid] {
             for spec in specificSpecs {
@@ -2703,13 +2797,100 @@ struct AdCacheBlockerView: View {
             return exact
         }
 
+        // 归一化后再查一次表：SDK 常把缓存目录命名成 GDTAdCache_2 / KSAdSDK-3.3.25 / buadsdk_6 这种带版本尾巴的形式
+        let compact = compactAdKey(lower)
+        if !compact.isEmpty {
+            if let exact = exactAdSDKMap[compact] {
+                return exact
+            }
+            if let exact = exactAdSDKMap[versionStrippedKey(compact)] {
+                return exact
+            }
+            // SDK 家族命中即判定，不再要求目录名里切出独立的 "ad" token
+            if let family = adSDKFamilyMatch(compact) {
+                return (zh: "\(family.zh) 缓存目录 (\(name))", en: "\(family.en) cache (\(name))")
+            }
+        }
+
         let tokens = splitBoundaryTokens(name)
         guard tokens.contains("ad") || tokens.contains("ads") else {
             return nil
         }
-        let modifiers: Set<String> = ["sdk", "splash", "launch", "cache", "banner", "interstitial", "mob"]
+        let modifiers: Set<String> = [
+            "sdk", "splash", "launch", "cache", "banner", "interstitial", "native",
+            "reward", "video", "mob", "dir", "folder", "store", "res", "img", "image",
+            "material", "assets", "config", "advert", "adverts", "advertising",
+            // 实测命名：Library/Ad_Documents、Library/ADDocuments、AdFiles、AdCacheTmp
+            "documents", "document", "files", "file", "data", "media", "json", "plist",
+            "zip", "temp", "tmp", "offline", "log", "logs", "warehouse"
+        ]
         if tokens.contains(where: { modifiers.contains($0) }) {
-            return ("广告缓存目录 (\(name))", "Ad Cache (\(name))")
+            return (zh: "广告缓存目录 (\(name))", en: "Ad Cache (\(name))")
+        }
+        return nil
+    }
+
+    /// 广告 SDK 家族特征词。命中即视为广告 SDK 目录，解决「目录名里没有独立 ad 词」导致的漏识别。
+    /// 只保留能唯一指向广告 SDK 的品牌词；`bytedance`、`kuaishou` 这类会和应用自身内容缓存撞名的词不收。
+    nonisolated private static let adSDKFamilies: [(needles: [String], zh: String, en: String)] = [
+        (["gdtmob", "gdtad", "gdtsplash", "gdtnative", "tencentgdt", "ylh"], "腾讯优量汇", "Tencent YLH / GDT"),
+        (["buadsdk", "csjadsdk", "pangolin", "gromore", "ttadsdk", "ttadsplash", "bytedancead"], "字节穿山甲 / GroMore", "Pangle / CSJ / GroMore"),
+        (["ksadsdk", "kwadsdk", "kwadad", "kuaishouad"], "快手联盟", "Kwai Union"),
+        (["sigmob", "windad", "windadsdk"], "Sigmob", "Sigmob / WindAd"),
+        (["ubix", "ubixmediation"], "优比客思聚合", "Ubix mediation"),
+        (["mglaunchad", "xglaunchad"], "MGLaunchAd 开屏", "MGLaunchAd"),
+        (["ysadv"], "自研广告 SDK (YSAdvSDK)", "In-house Ad SDK (YSAdvSDK)"),
+        (["anythinksdk", "toponad", "toponsdk"], "TopOn 聚合", "TopOn / AnyThink"),
+        (["tradplus"], "TradPlus 聚合", "TradPlus"),
+        (["mintegral", "mtgadsdk", "mtgadcache"], "Mintegral", "Mintegral"),
+        (["applovin", "alsdk"], "AppLovin", "AppLovin"),
+        (["unityads", "unityadcache"], "Unity Ads", "Unity Ads"),
+        (["ironsource", "levelplay"], "ironSource / LevelPlay", "ironSource / LevelPlay"),
+        (["vungle", "liftoff"], "Vungle / Liftoff", "Vungle / Liftoff"),
+        (["admob", "googlemobileads", "doubleclick"], "Google AdMob", "Google AdMob"),
+        (["fbaudience", "audiencenetwork", "facebookads"], "Meta 广告联盟", "Meta Audience Network"),
+        (["inmobi", "imadcache"], "InMobi", "InMobi"),
+        (["chartboost"], "Chartboost", "Chartboost"),
+        (["tapjoy"], "Tapjoy", "Tapjoy"),
+        (["mopub"], "MoPub", "MoPub"),
+        (["yomob"], "Yomob", "Yomob"),
+        (["beizi"], "倍孜广告", "BeiZi Ad"),
+        (["meishuad", "msadsdk", "meishu"], "美数广告", "Meishu Ad"),
+        (["jadyun", "jdadsdk"], "京东联盟", "JD Union Ad"),
+        (["tanxad", "tanxsdk"], "阿里妈妈 Tanx", "Alimama Tanx"),
+        (["umengad"], "友盟广告", "Umeng Ad"),
+        (["miadcache", "xiaomiad"], "小米广告", "Xiaomi Ad"),
+        (["hiadcache", "hwads"], "华为广告", "Huawei Ads"),
+        (["sakuraad"], "樱花广告", "Sakura Ad"),
+        (["ubixad"], "优比客思", "UbixAd"),
+        (["qumengad"], "趣盟广告", "QuMeng Ad")
+    ]
+
+    /// 全小写后只留字母数字，用于绕开 `_` `-` `.` 与大小写写法差异
+    nonisolated static func compactAdKey(_ lower: String) -> String {
+        var out = ""
+        out.reserveCapacity(lower.count)
+        for scalar in lower.unicodeScalars where CharacterSet.alphanumerics.contains(scalar) {
+            out.unicodeScalars.append(scalar)
+        }
+        return out
+    }
+
+    /// 去掉结尾的纯数字（版本号 / 序号），GDTAdCache2 -> gdtadcache
+    nonisolated static func versionStrippedKey(_ compact: String) -> String {
+        var s = compact
+        while let last = s.last, last.isNumber {
+            s.removeLast()
+        }
+        return s
+    }
+
+    nonisolated static func adSDKFamilyMatch(_ compact: String) -> (zh: String, en: String)? {
+        guard compact.count >= 5 else { return nil }
+        for family in adSDKFamilies {
+            for needle in family.needles where compact.contains(needle) {
+                return (zh: family.zh, en: family.en)
+            }
         }
         return nil
     }

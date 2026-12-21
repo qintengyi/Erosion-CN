@@ -2,10 +2,15 @@ name: Build IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner label (leave empty to use the default macos-latest)"
+        required: false
+        default: ""
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ${{ github.event.inputs.runner || 'macos-latest' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

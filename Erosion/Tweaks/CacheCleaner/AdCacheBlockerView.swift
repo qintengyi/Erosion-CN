@@ -3945,7 +3945,7 @@ nonisolated enum AdConfigEngine {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: rec.backupPath)) else {
             return Result(ok: false, message: "读取备份失败")
         }
-        if (try? fm.attributesOfItem(atPath: filePath)[.posixPermissions] as? Int) != nil {
+        if (try? fm.attributesOfItem(atPath: filePath)) != nil {
             _ = chmod(filePath, 0o644)
         }
         do {
@@ -3997,7 +3997,8 @@ nonisolated enum AdConfigEngine {
             let ext = child.pathExtension.lowercased()
             guard ext == "json" || ext == "plist" else { continue }
             guard keyLooksLikeAd(n) else { continue }
-            let size = (try? fm.attributesOfItem(atPath: child.path))?[.size] as? Int ?? 0
+            let attrs = try? fm.attributesOfItem(atPath: child.path)
+            let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
             guard size > 0, size <= 2_000_000 else { continue }
             out.append((child, ext == "json" ? .json : .plist))
         }

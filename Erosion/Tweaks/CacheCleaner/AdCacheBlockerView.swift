@@ -3655,7 +3655,7 @@ nonisolated enum AdConfigEngine {
         "advertorial", "splash", "splashad", "launchad", "openscreen", "openscreenad",
         "gdt", "csj", "pangle", "gromore", "sigmob", "topon", "tradplus", "mintegral",
         "applovin", "ironsource", "vungle", "inmobi", "chartboost", "tapjoy", "mopub",
-        "kuaishouad", "buadsdk", "ksadsdk", "ysadv", "ubix", "ubixad", "mglaunchad"
+        "kuaishouad", "buadsdk", "ksadsdk", "ysadv", "ubix", "ubixad", "mglaunchad", "lmad"
     ]
 
     /// 以 ad 开头但语义无关的词，必须排除，否则会把自适应 / 地址 / 上传之类当成广告
@@ -3723,24 +3723,22 @@ nonisolated enum AdConfigEngine {
         let en: String
     }
 
-    static func propose(key: String, value: Any, aggressive: Bool) -> Proposal? {
+    static func propose(key: String, context: String, value: Any, aggressive: Bool) -> Proposal? {
+        // key = 叶子键名，context = 带父级的完整键路径；任一层命中广告词才算广告配置
+        let adKey = keyLooksLikeAd(key) || keyLooksLikeAd(context)
         if let n = value as? NSNumber {
             if CFGetTypeID(n) == CFBooleanGetTypeID() {
-                guard n.boolValue else { return nil }   // 已经是关，无需动
+                guard adKey, n.boolValue else { return nil }   // 非广告键 / 已经是关，都不动
                 return Proposal(kind: "bool", value: false,
                                 zh: "开关置为关闭", en: "Switch forced off")
             }
-            if keyIsCounter(key), n.doubleValue != 0 {
-                return Proposal(kind: "number", value: 0,
-                                zh: "计数/上限归零，广告不再展示", en: "Count/limit zeroed, ad no longer shows")
-            }
-            return nil
+            guard adKey, keyIsCounter(key), n.doubleValue != 0 else { return nil }
+            return Proposal(kind: "number", value: 0,
+                            zh: "计数/上限归零，广告不再展示", en: "Count/limit zeroed, ad no longer shows")
         }
         if let s = value as? String {
-            guard aggressive else { return nil }
-            let lower = s.lowercased()
-            guard lower.hasPrefix("http") else { return nil }
-            guard keyLooksLikeAd(key) else { return nil }
+            guard aggressive, adKey else { return nil }
+            guard s.lowercased().hasPrefix("http") else { return nil }
             return Proposal(kind: "string", value: "",
                             zh: "广告接口地址置空，请求直接失败", en: "Ad endpoint blanked, request fails")
         }
@@ -3864,7 +3862,10 @@ nonisolated enum AdConfigEngine {
         guard let current = value(at: segments, in: dict) else {
             return Result(ok: false, message: "键已消失，可能被 App 重写了")
         }
-        guard let proposal = propose(key: segments.last ?? "", value: current, aggressive: aggressive) else {
+        guard let proposal = propose(key: segments.last ?? "",
+                                     context: segments.joined(separator: "."),
+                                     value: current,
+                                     aggressive: aggressive) else {
             return Result(ok: false, message: "当前值已无需改写或类型不受支持")
         }
         guard setValue(proposal.value, at: segments, in: &dict) else {
@@ -4023,9 +4024,10 @@ nonisolated enum AdConfigEngine {
 
         var result: [AdConfigCandidate] = []
         for (keyPath, value) in leaves {
-            let lastKey = keyPath.components(separatedBy: pathSeparator).last ?? ""
-            guard keyLooksLikeAd(lastKey) else { continue }
-            guard let proposal = propose(key: lastKey, value: value, aggressive: aggressive) else { continue }
+            let parts = keyPath.components(separatedBy: pathSeparator)
+            let lastKey = parts.last ?? ""
+            let context = parts.joined(separator: ".")
+            guard let proposal = propose(key: lastKey, context: context, value: value, aggressive: aggressive) else { continue }
             result.append(AdConfigCandidate(
                 appID: appID,
                 appName: appName,

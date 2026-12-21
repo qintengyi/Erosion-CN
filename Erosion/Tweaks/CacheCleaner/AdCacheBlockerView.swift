@@ -1065,6 +1065,7 @@ struct AdCacheBlockerView: View {
     @State private var previewTarget: AdFilePreviewTarget?
     @State private var showAddCustomSheet = false
     @State private var showWhitelistSheet = false
+    @State private var showAdConfigSheet = false
     @State private var whitelistRulesCount = AdWhitelistStore.shared.rulesSnapshot().count
 
     private static var isEn: Bool { LocalizationManager.isEnglish }
@@ -1867,6 +1868,9 @@ struct AdCacheBlockerView: View {
         .sheet(isPresented: $showWhitelistSheet) {
             AdWhitelistManagerSheet(initialContainers: discoveredContainerOptions)
         }
+        .sheet(isPresented: $showAdConfigSheet) {
+            AdConfigNeutralizerSheet()
+        }
         .onReceive(NotificationCenter.default.publisher(for: AdCustomWatchStore.didChangeNotification)) { _ in
             if !isScanning && !isOperating {
                 scanAdFolders()
@@ -1887,6 +1891,7 @@ struct AdCacheBlockerView: View {
     private var overviewSecondaryActions: some View {
         overviewRescanButton
         Spacer(minLength: 8)
+        AdConfigEntryButton { showAdConfigSheet = true }
         overviewWhitelistButton
         if totalAdFoldersCount > 0 {
             overviewBatchMenu
@@ -3523,5 +3528,913 @@ private struct AdFolderRowView: View {
             .tint(.orange)
             .disabled(isBusy)
         }
+    }
+}
+
+// MARK: - 广告配置禁用 / Ad Config Neutralizer (v1.0.13)
+//
+// 思路（与「锁缓存目录」互补）：App 里一定写着「去哪拿开屏广告、广告开关是开还是关」，
+// 这些信息通常落在两类地方：
+//   1) Library/Preferences/<bundleid>.plist   —— NSUserDefaults 里的 isAdSwitchOn / splashConfig 之类；
+//   2) Documents 或 Library/Caches 下的 ad_config.json / splash_ad.plist 之类配置文件。
+// 本模块把这些键挖出来，按类型安全改写（Bool→false、计数/上限→0、可选把广告接口地址置空），
+// 并可选 chmod 0444 防回写，让 App 下次拉广告时拿不到有效配置。
+//
+// 安全底线（任何一条不满足就不动手）：
+//   · 写入前强制整文件备份，记录在 AdConfigLedger；
+//   · 写后立刻读回校验，值不对则用备份自动回滚；
+//   · 序列化失败/根节点不是字典/文件超 4MB → 直接放弃；
+//   · 只碰白名单化的键（ad/ads/splash/launchAd/openScreen + 计数类修饰词），
+//     不做「adcache 裸子串」这类误伤匹配，避免锁死正常业务导致闪退。
+
+nonisolated enum AdConfigBacking: String, Codable, Sendable {
+    case preferences
+    case json
+    case plist
+}
+
+nonisolated struct AdConfigCandidate: Identifiable, Hashable, Sendable {
+    let appID: String
+    let appName: String
+    let filePath: String
+    let shortPath: String
+    let backing: AdConfigBacking
+    let keyPath: String
+    let valueKind: String
+    let currentText: String
+    let proposedText: String
+    let reasonZH: String
+    let reasonEN: String
+
+    var id: String { filePath + "#" + keyPath }
+    var keyDisplay: String { keyPath.replacingOccurrences(of: AdConfigEngine.pathSeparator, with: ".") }
+}
+
+nonisolated struct AdConfigRecord: Codable, Sendable {
+    var filePath: String
+    var keyPath: String
+    var backupPath: String
+    var originalMode: Int
+    var appliedAt: Date
+}
+
+/// 已改写配置的账本（UserDefaults 持久化，杀后台不丢）
+nonisolated final class AdConfigLedger: @unchecked Sendable {
+    static let shared = AdConfigLedger()
+    static let didChangeNotification = Notification.Name("erosion.adConfigLedgerDidChange")
+
+    private static let defaultsKey = "erosion.adConfigNeutralizer.v1"
+    private let lock = NSLock()
+    private var records: [String: AdConfigRecord]
+
+    private init() {
+        if let data = UserDefaults.standard.data(forKey: Self.defaultsKey),
+           let decoded = try? JSONDecoder().decode([String: AdConfigRecord].self, from: data) {
+            records = decoded
+        } else {
+            records = [:]
+        }
+    }
+
+    func record(id: String) -> AdConfigRecord? {
+        lock.lock(); defer { lock.unlock() }
+        return records[id]
+    }
+
+    func isApplied(id: String) -> Bool { record(id: id) != nil }
+
+    func ids(forFile path: String) -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        return records.filter { $0.value.filePath == path }.map { $0.key }
+    }
+
+    func allRecords() -> [AdConfigRecord] {
+        lock.lock(); defer { lock.unlock() }
+        return Array(records.values)
+    }
+
+    func totalCount() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return records.count
+    }
+
+    func set(_ rec: AdConfigRecord, id: String) {
+        lock.lock(); records[id] = rec; let snap = records; lock.unlock()
+        persist(snap)
+    }
+
+    func remove(id: String) {
+        lock.lock(); records.removeValue(forKey: id); let snap = records; lock.unlock()
+        persist(snap)
+    }
+
+    @discardableResult
+    func removeAll(forFile path: String) -> Int {
+        lock.lock()
+        let keys = records.filter { $0.value.filePath == path }.map { $0.key }
+        for k in keys { records.removeValue(forKey: k) }
+        let snap = records
+        lock.unlock()
+        if !keys.isEmpty { persist(snap) }
+        return keys.count
+    }
+
+    private func persist(_ snapshot: [String: AdConfigRecord]) {
+        if let data = try? JSONEncoder().encode(snapshot) {
+            UserDefaults.standard.set(data, forKey: Self.defaultsKey)
+        }
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
+    }
+}
+
+nonisolated enum AdConfigEngine {
+    static let pathSeparator = "\u{1F}"
+
+    private static let adExactTokens: Set<String> = [
+        "ad", "ads", "adv", "advert", "adverts", "advertise", "advertiser", "advertising",
+        "advertorial", "splash", "splashad", "launchad", "openscreen", "openscreenad",
+        "gdt", "csj", "pangle", "gromore", "sigmob", "topon", "tradplus", "mintegral",
+        "applovin", "ironsource", "vungle", "inmobi", "chartboost", "tapjoy", "mopub",
+        "kuaishouad", "buadsdk", "ksadsdk", "ysadv", "ubix", "ubixad", "mglaunchad"
+    ]
+
+    /// 以 ad 开头但语义无关的词，必须排除，否则会把自适应 / 地址 / 上传之类当成广告
+    private static let adNegativeTokens: Set<String> = [
+        "adapt", "adapts", "adaptive", "adaptor", "adapter", "add", "adds", "adding",
+        "address", "addresses", "admin", "admini", "advance", "advanced", "adventure",
+        "adult", "adsorb", "adhesion", "adjust", "adjusts", "adjusted", "adjustment",
+        "adorn", "adopt", "adopted", "adobe", "adu", "adx"
+    ]
+
+    private static let zeroishTokens: Set<String> = [
+        "count", "counts", "cnt", "max", "maximum", "limit", "limits", "times",
+        "countdown", "showcount", "shownum", "frequency", "freq", "num"
+    ]
+
+    // MARK: - 词法
+
+    static func tokens(_ raw: String) -> [String] {
+        var out: [String] = []
+        var cur = ""
+        let chars = Array(raw)
+        func flush() {
+            if !cur.isEmpty { out.append(cur.lowercased()); cur = "" }
+        }
+        for i in 0..<chars.count {
+            let c = chars[i]
+            if c == "_" || c == "-" || c == "." || c == " " || c == "/" || c == ":" {
+                flush(); continue
+            }
+            if c.isNumber { flush(); continue }
+            if c.isUppercase {
+                let prevIsLowerOrDigit = i > 0 && (chars[i - 1].isLowercase || chars[i - 1].isNumber)
+                let nextIsLower = (i + 1) < chars.count && chars[i + 1].isLowercase
+                if prevIsLowerOrDigit || (nextIsLower && !cur.isEmpty) { flush() }
+            }
+            cur.append(c)
+        }
+        flush()
+        return out
+    }
+
+    static func isAdToken(_ t: String) -> Bool {
+        if t.isEmpty { return false }
+        if adExactTokens.contains(t) { return true }
+        if t.contains("splash") || t.contains("launchad") || t.contains("openscreen") { return true }
+        if t.count > 2, t.hasPrefix("ad"), !adNegativeTokens.contains(t) { return true }
+        return false
+    }
+
+    static func keyLooksLikeAd(_ key: String) -> Bool {
+        tokens(key).contains(where: isAdToken)
+    }
+
+    static func keyIsCounter(_ key: String) -> Bool {
+        let t = Set(tokens(key))
+        return !t.isDisjoint(with: zeroishTokens)
+    }
+
+    // MARK: - 提案
+
+    struct Proposal {
+        let kind: String
+        let value: Any
+        let zh: String
+        let en: String
+    }
+
+    static func propose(key: String, value: Any, aggressive: Bool) -> Proposal? {
+        if let n = value as? NSNumber {
+            if CFGetTypeID(n) == CFBooleanGetTypeID() {
+                guard n.boolValue else { return nil }   // 已经是关，无需动
+                return Proposal(kind: "bool", value: false,
+                                zh: "开关置为关闭", en: "Switch forced off")
+            }
+            if keyIsCounter(key), n.doubleValue != 0 {
+                return Proposal(kind: "number", value: 0,
+                                zh: "计数/上限归零，广告不再展示", en: "Count/limit zeroed, ad no longer shows")
+            }
+            return nil
+        }
+        if let s = value as? String {
+            guard aggressive else { return nil }
+            let lower = s.lowercased()
+            guard lower.hasPrefix("http") else { return nil }
+            guard keyLooksLikeAd(key) else { return nil }
+            return Proposal(kind: "string", value: "",
+                            zh: "广告接口地址置空，请求直接失败", en: "Ad endpoint blanked, request fails")
+        }
+        return nil
+    }
+
+    static func describe(_ v: Any) -> String {
+        if let n = v as? NSNumber {
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return n.boolValue ? "true" : "false" }
+            let d = n.doubleValue
+            if d == d.rounded() { return String(Int(d)) }
+            return String(d)
+        }
+        if let s = v as? String {
+            if s.isEmpty { return "\"\"" }
+            return s.count > 48 ? "\"\(s.prefix(48))…\"" : "\"\(s)\""
+        }
+        if let arr = v as? [Any] { return "Array(\(arr.count))" }
+        if let dict = v as? [String: Any] { return "Object(\(dict.count))" }
+        return String(describing: v)
+    }
+
+    // MARK: - 备份
+
+    static var backupRoot: URL? {
+        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return nil }
+        let dir = docs.appendingPathComponent("AdConfigBackup", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
+
+    private static func backupURL(forFile path: String) -> URL? {
+        guard let root = backupRoot else { return nil }
+        var hash: UInt64 = 0xcbf29ce484222325
+        for b in Array(path.utf8) {
+            hash ^= UInt64(b)
+            hash = hash &* 0x100000001b3
+        }
+        let tail = (path as NSString).lastPathComponent
+        let safeTail = tail.replacingOccurrences(of: "/", with: "_")
+        return root.appendingPathComponent(String(format: "%016llx", hash) + "_" + safeTail + ".bak")
+    }
+
+    // MARK: - 读写
+
+    static func isBinaryPlist(_ data: Data) -> Bool {
+        data.count >= 6 && data.prefix(6) == Data([0x62, 0x70, 0x6C, 0x69, 0x73, 0x74])
+    }
+
+    static func decodeDictionary(_ data: Data, backing: AdConfigBacking) -> [String: Any]? {
+        switch backing {
+        case .json:
+            guard let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else { return nil }
+            return obj as? [String: Any]
+        case .preferences, .plist:
+            guard let obj = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) else { return nil }
+            return obj as? [String: Any]
+        }
+    }
+
+    static func encodeDictionary(_ dict: [String: Any], backing: AdConfigBacking, binaryPlist: Bool) -> Data? {
+        switch backing {
+        case .json:
+            return try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted, .sortedKeys])
+        case .preferences, .plist:
+            let fmt: PropertyListSerialization.PropertyListFormat = binaryPlist ? .binary : .xml
+            return try? PropertyListSerialization.data(fromPropertyList: dict, format: fmt, options: 0)
+        }
+    }
+
+    static func value(at segments: [String], in dict: [String: Any]) -> Any? {
+        guard let head = segments.first else { return nil }
+        if segments.count == 1 { return dict[head] }
+        guard let child = dict[head] as? [String: Any] else { return nil }
+        return value(at: Array(segments.dropFirst()), in: child)
+    }
+
+    @discardableResult
+    static func setValue(_ newValue: Any, at segments: [String], in dict: inout [String: Any]) -> Bool {
+        guard let head = segments.first else { return false }
+        if segments.count == 1 {
+            guard dict[head] != nil else { return false }
+            dict[head] = newValue
+            return true
+        }
+        guard var child = dict[head] as? [String: Any] else { return false }
+        let ok = setValue(newValue, at: Array(segments.dropFirst()), in: &child)
+        if ok { dict[head] = child }
+        return ok
+    }
+
+    // MARK: - 写入 / 回滚
+
+    struct Result {
+        let ok: Bool
+        let message: String
+    }
+
+    static func apply(candidate: AdConfigCandidate, aggressive: Bool, lockReadOnly: Bool) -> Result {
+        let fm = FileManager.default
+        let path = candidate.filePath
+        guard fm.fileExists(atPath: path) else { return Result(ok: false, message: "配置文件已不存在") }
+
+        _ = wq.grantAccess(path: candidate.filePath, requireWrite: true)
+        let fileURL = URL(fileURLWithPath: path)
+        _ = wq.grantAccess(path: fileURL.deletingLastPathComponent().path, requireWrite: true)
+
+        guard let original = try? Data(contentsOf: fileURL) else {
+            return Result(ok: false, message: "读取失败（沙盒扩展未覆盖）")
+        }
+        guard original.count <= 4_000_000 else {
+            return Result(ok: false, message: "文件过大，已跳过")
+        }
+        guard var dict = decodeDictionary(original, backing: candidate.backing) else {
+            return Result(ok: false, message: "解析失败（不是合法的 \(candidate.backing.rawValue)）")
+        }
+
+        let segments = candidate.keyPath.components(separatedBy: pathSeparator)
+        guard let current = value(at: segments, in: dict) else {
+            return Result(ok: false, message: "键已消失，可能被 App 重写了")
+        }
+        guard let proposal = propose(key: segments.last ?? "", value: current, aggressive: aggressive) else {
+            return Result(ok: false, message: "当前值已无需改写或类型不受支持")
+        }
+        guard setValue(proposal.value, at: segments, in: &dict) else {
+            return Result(ok: false, message: "写入内存结构失败")
+        }
+        guard let out = encodeDictionary(dict, backing: candidate.backing, binaryPlist: isBinaryPlist(original)) else {
+            return Result(ok: false, message: "序列化失败，已放弃（避免写坏配置）")
+        }
+
+        guard let backup = backupURL(forFile: path) else {
+            return Result(ok: false, message: "备份目录不可用")
+        }
+        if !fm.fileExists(atPath: backup.path) {
+            do {
+                try original.write(to: backup, options: .atomic)
+            } catch {
+                return Result(ok: false, message: "备份失败：\(error.localizedDescription)")
+            }
+        }
+
+        var st = stat()
+        let mode = lstat(path, &st) == 0 ? Int(st.st_mode & 0o777) : 0o644
+        if mode & 0o222 == 0 {
+            _ = chmod(path, 0o644)
+        }
+
+        do {
+            try out.write(to: fileURL, options: .atomic)
+        } catch {
+            return Result(ok: false, message: "写入失败：\(error.localizedDescription)")
+        }
+
+        // 读回校验
+        let verified = (try? Data(contentsOf: fileURL)).flatMap { decodeDictionary($0, backing: candidate.backing) }
+        let verifiedValue = verified.flatMap { value(at: segments, in: $0) }
+        if !valueMatches(verifiedValue, proposal: proposal) {
+            try? original.write(to: fileURL, options: .atomic)
+            return Result(ok: false, message: "读回校验失败，已自动回滚")
+        }
+
+        if lockReadOnly {
+            _ = chmod(path, 0o444)
+        }
+
+        AdConfigLedger.shared.set(
+            AdConfigRecord(filePath: path, keyPath: candidate.keyPath, backupPath: backup.path,
+                           originalMode: mode, appliedAt: Date()),
+            id: candidate.id
+        )
+        return Result(ok: true, message: "已改写并校验通过")
+    }
+
+    static func valueMatches(_ value: Any?, proposal: Proposal) -> Bool {
+        guard let value else { return false }
+        if let n = value as? NSNumber {
+            guard CFGetTypeID(n) != CFBooleanGetTypeID() || proposal.kind == "bool" else { return false }
+            if proposal.kind == "bool" { return n.boolValue == false }
+            return n.doubleValue == 0
+        }
+        if let s = value as? String {
+            return proposal.kind == "string" ? s.isEmpty : false
+        }
+        return false
+    }
+
+    static func restore(filePath: String) -> Result {
+        let fm = FileManager.default
+        guard let rec = AdConfigLedger.shared.allRecords().first(where: { $0.filePath == filePath }) else {
+            return Result(ok: false, message: "没有备份记录")
+        }
+        guard fm.fileExists(atPath: rec.backupPath) else {
+            return Result(ok: false, message: "备份文件已丢失")
+        }
+        let fileURL = URL(fileURLWithPath: filePath)
+        _ = wq.grantAccess(path: filePath, requireWrite: true)
+        _ = wq.grantAccess(path: fileURL.deletingLastPathComponent().path, requireWrite: true)
+
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: rec.backupPath)) else {
+            return Result(ok: false, message: "读取备份失败")
+        }
+        if (try? fm.attributesOfItem(atPath: filePath)[.posixPermissions] as? Int) != nil {
+            _ = chmod(filePath, 0o644)
+        }
+        do {
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            return Result(ok: false, message: "还原失败：\(error.localizedDescription)")
+        }
+        _ = chmod(filePath, mode_t(rec.originalMode == 0 ? 0o644 : rec.originalMode))
+        _ = AdConfigLedger.shared.removeAll(forFile: filePath)
+        return Result(ok: true, message: "已还原原配置")
+    }
+
+    // MARK: - 扫描
+
+    static func candidateFiles(container: URL, bundleID: String) -> [(URL, AdConfigBacking)] {
+        let fm = FileManager.default
+        var out: [(URL, AdConfigBacking)] = []
+
+        let prefDir = container.appendingPathComponent("Library/Preferences", isDirectory: true)
+        let prefName = bundleID.lowercased()
+        if let names = try? fm.contentsOfDirectory(atPath: prefDir.path) {
+            for n in names where n.lowercased().hasSuffix(".plist") {
+                let base = (n as NSString).deletingPathExtension.lowercased()
+                guard base == prefName || base.hasPrefix(prefName + ".") else { continue }
+                out.append((prefDir.appendingPathComponent(n), .preferences))
+            }
+        }
+
+        for root in ["Documents", "Library/Caches", "Library/Application Support", "tmp"] {
+            collectConfigFiles(dir: container.appendingPathComponent(root, isDirectory: true),
+                               depth: 0, into: &out)
+        }
+        return out
+    }
+
+    private static func collectConfigFiles(dir: URL, depth: Int, into out: inout [(URL, AdConfigBacking)]) {
+        guard depth <= 2, out.count < 60 else { return }
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return }
+        for n in names {
+            if n.hasPrefix(".") || n == "Snapshots" { continue }
+            let child = dir.appendingPathComponent(n)
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: child.path, isDirectory: &isDir) else { continue }
+            if isDir.boolValue {
+                collectConfigFiles(dir: child, depth: depth + 1, into: &out)
+                continue
+            }
+            let ext = child.pathExtension.lowercased()
+            guard ext == "json" || ext == "plist" else { continue }
+            guard keyLooksLikeAd(n) else { continue }
+            let size = (try? fm.attributesOfItem(atPath: child.path))?[.size] as? Int ?? 0
+            guard size > 0, size <= 2_000_000 else { continue }
+            out.append((child, ext == "json" ? .json : .plist))
+        }
+    }
+
+    static func candidates(inFile url: URL,
+                           backing: AdConfigBacking,
+                           appID: String,
+                           appName: String,
+                           containerPath: String,
+                           aggressive: Bool) -> [AdConfigCandidate] {
+        guard let data = try? Data(contentsOf: url), data.count <= 4_000_000,
+              let dict = decodeDictionary(data, backing: backing) else { return [] }
+
+        var leaves: [(String, Any)] = []
+        var budget = 400
+        collectLeaves(dict, prefix: [], depth: 0, budget: &budget, out: &leaves)
+
+        let shortPath = url.path.hasPrefix(containerPath)
+            ? String(url.path.dropFirst(containerPath.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            : url.lastPathComponent
+
+        var result: [AdConfigCandidate] = []
+        for (keyPath, value) in leaves {
+            let lastKey = keyPath.components(separatedBy: pathSeparator).last ?? ""
+            guard keyLooksLikeAd(lastKey) else { continue }
+            guard let proposal = propose(key: lastKey, value: value, aggressive: aggressive) else { continue }
+            result.append(AdConfigCandidate(
+                appID: appID,
+                appName: appName,
+                filePath: url.path,
+                shortPath: shortPath,
+                backing: backing,
+                keyPath: keyPath,
+                valueKind: proposal.kind,
+                currentText: describe(value),
+                proposedText: describe(proposal.value),
+                reasonZH: proposal.zh,
+                reasonEN: proposal.en
+            ))
+            if result.count >= 40 { break }
+        }
+        return result
+    }
+
+    private static func collectLeaves(_ dict: [String: Any],
+                                      prefix: [String],
+                                      depth: Int,
+                                      budget: inout Int,
+                                      out: inout [(String, Any)]) {
+        guard depth <= 4, budget > 0 else { return }
+        for (k, v) in dict {
+            budget -= 1
+            if budget <= 0 { return }
+            let path = prefix + [k]
+            if let child = v as? [String: Any], depth < 4 {
+                collectLeaves(child, prefix: path, depth: depth + 1, budget: &budget, out: &out)
+            } else if v is NSNumber || v is String {
+                out.append((path.joined(separator: pathSeparator), v))
+            }
+        }
+    }
+
+    static func scan(aggressive: Bool,
+                     progress: @escaping (Int, Int) -> Void,
+                     isCancelled: @escaping () -> Bool) -> [AdConfigCandidate] {
+        let raw = fsHandlers.getDirPaths(FSURL.appContainers.path)
+        let selfBID = Bundle.main.bundleIdentifier ?? "com.jbdotparty.Erosion"
+        var seen = Set<String>()
+        var containers: [String] = []
+        for r in raw {
+            let norm = CSStoreEngine.normalizeVarPath(r)
+            if seen.insert(norm).inserted { containers.append(r) }
+        }
+
+        var out: [AdConfigCandidate] = []
+        var done = 0
+        let total = containers.count
+
+        for c in containers {
+            if isCancelled() { break }
+            done += 1
+            let url = URL(fileURLWithPath: c)
+            let norm = CSStoreEngine.normalizeVarPath(url.path)
+            guard let bid = CSStoreEngine.shared.bundleID(forContainerPath: norm, allowDiscovery: false),
+                  !bid.isEmpty,
+                  bid != selfBID,
+                  !AdCacheBlockerView.protectedBundleIDs.contains(bid) else { continue }
+            guard wq.grantAccess(path: url.path, requireWrite: false).0 else { continue }
+            let files = candidateFiles(container: url, bundleID: bid)
+            guard !files.isEmpty else { continue }
+            let appName = CSStoreEngine.shared.localizedName(forBundleID: bid) ?? bid
+            for (fileURL, backing) in files {
+                if isCancelled() { break }
+                out.append(contentsOf: candidates(inFile: fileURL,
+                                                 backing: backing,
+                                                 appID: bid,
+                                                 appName: appName,
+                                                 containerPath: url.path,
+                                                 aggressive: aggressive))
+                if out.count >= 600 { break }
+            }
+            if done % 8 == 0 || done == total { progress(done, total) }
+            if out.count >= 600 { break }
+        }
+        progress(done, total)
+        return out
+    }
+}
+
+// MARK: - 广告配置禁用面板
+
+struct AdConfigNeutralizerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var candidates: [AdConfigCandidate] = []
+    @State private var isScanning = false
+    @State private var isWorking = false
+    @State private var aggressive = false
+    @State private var lockReadOnly = true
+    @State private var progressText = ""
+    @State private var ledgerVersion = 0
+    @State private var busyID: String?
+    @State private var searchText = ""
+    @State private var cancelFlag: AdScanCancellationFlag?
+
+    private static var isEn: Bool { LocalizationManager.isEnglish }
+
+    private var filtered: [AdConfigCandidate] {
+        guard !searchText.isEmpty else { return candidates }
+        return candidates.filter {
+            $0.appName.localizedCaseInsensitiveContains(searchText)
+            || $0.appID.localizedCaseInsensitiveContains(searchText)
+            || $0.keyDisplay.localizedCaseInsensitiveContains(searchText)
+        }
+    }
+
+    private var grouped: [(appID: String, appName: String, items: [AdConfigCandidate])] {
+        let dict = Dictionary(grouping: filtered, by: { $0.appID })
+        return dict.map { key, value in
+            (appID: key,
+             appName: value.first?.appName ?? key,
+             items: value.sorted { $0.keyDisplay < $1.keyDisplay })
+        }
+        .sorted { $0.appName.localizedCompare($1.appName) == .orderedAscending }
+    }
+
+    private var appliedTotal: Int {
+        _ = ledgerVersion
+        return AdConfigLedger.shared.totalCount()
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    PlainToggle(
+                        Self.isEn ? "Aggressive (blank ad endpoints)" : "强化模式（清空广告接口地址）",
+                        subtitle: Self.isEn
+                            ? "Also blanks http(s) ad endpoints found in config values. Off = only flip switches and zero counters."
+                            : "额外把配置里以 http 开头的广告接口地址清空。关闭时只关开关、把计数/上限归零，改动最小最安全。",
+                        isOn: $aggressive
+                    )
+                    PlainToggle(
+                        Self.isEn ? "Lock rewritten files read-only" : "改写后设为只读（防 App 回写）",
+                        subtitle: Self.isEn
+                            ? "chmod 0444 after writing so the app cannot restore ads until you lift it."
+                            : "写入成功后 chmod 0444，App 想重新写回广告配置就会失败；还原时自动恢复原权限。",
+                        isOn: $lockReadOnly
+                    )
+
+                    Button {
+                        startScan()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: isScanning ? "hourglass" : "magnifyingglass")
+                            Text(isScanning
+                                 ? (Self.isEn ? "Scanning…" : "正在扫描…")
+                                 : (Self.isEn ? "Scan ad configs" : "扫描广告配置"))
+                            Spacer()
+                            if !progressText.isEmpty {
+                                Text(progressText).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .disabled(isScanning || isWorking)
+
+                    if appliedTotal > 0 {
+                        Button(role: .destructive) {
+                            restoreEverything()
+                        } label: {
+                            HStack {
+                                Image(systemName: "arrow.uturn.backward")
+                                Text(Self.isEn ? "Restore all (\(appliedTotal))" : "全部还原 (\(appliedTotal))")
+                            }
+                        }
+                        .disabled(isScanning || isWorking)
+                    }
+                } header: {
+                    HeaderLabel(Self.isEn ? "Ad Config Neutralizer" : "广告配置禁用", symbol: "slider.horizontal.3")
+                } footer: {
+                    Text(Self.isEn
+                         ? "Rewrites the local config keys that tell the app where to fetch splash ads (switch → off, counter → 0, optional endpoint → blank). Every write is backed up and verified; failure auto-rolls back. Restore is per file."
+                         : "改写「App 去哪拿开屏广告」的本地配置：开关置关、计数/上限归零、可选把接口地址清空。每次写入前强制备份、写后读回校验、失败自动回滚；还原按整个文件恢复。自研服务端下发（WPS/夸克/阿里云盘/猫眼类）包里没有第三方 SDK，只有这条路能碰到。")
+                }
+
+                if isScanning && candidates.isEmpty {
+                    Section {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text(progressText.isEmpty ? (Self.isEn ? "Preparing…" : "准备中…") : progressText)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                ForEach(grouped, id: \.appID) { group in
+                    Section {
+                        ForEach(group.items) { item in
+                            AdConfigRow(
+                                candidate: item,
+                                isApplied: { AdConfigLedger.shared.isApplied(id: item.id) },
+                                isBusy: busyID == item.id,
+                                ledgerVersion: ledgerVersion,
+                                onApply: { apply(item) },
+                                onRestore: { restore(filePath: item.filePath) }
+                            )
+                        }
+                    } header: {
+                        Text("\(group.appName) · \(group.items.count)")
+                    }
+                }
+            }
+            .searchable(text: $searchText,
+                        prompt: Self.isEn ? "Search app, bundle id or config key" : "搜索应用、包名或配置键")
+            .navigationTitle(Self.isEn ? "Ad Config" : "广告配置禁用")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(Self.isEn ? "Done" : "完成") { dismiss() }
+                }
+            }
+            .onDisappear { cancelFlag?.cancel() }
+        }
+    }
+
+    private func startScan() {
+        guard !isScanning else { return }
+        isScanning = true
+        progressText = ""
+        let flag = AdScanCancellationFlag()
+        cancelFlag = flag
+        DispatchQueue.global(qos: .userInitiated).async {
+            let found = AdConfigEngine.scan(
+                aggressive: aggressive,
+                progress: { done, total in
+                    DispatchQueue.main.async {
+                        progressText = "\(done)/\(total)"
+                    }
+                },
+                isCancelled: { flag.isCancelled }
+            )
+            DispatchQueue.main.async {
+                candidates = found
+                isScanning = false
+                if found.isEmpty {
+                    Alertinator.shared.alert(
+                        title: Self.isEn ? "No Config Keys Found" : "没扫到可改的配置键",
+                        body: Self.isEn
+                            ? "This app stores ad switches server-side only, or its config keys use unknown naming. Try Aggressive mode, or use per-app cache locking instead."
+                            : "该 App 的广告开关可能只存在服务端，或键名不在已知特征里。可以试开「强化模式」再扫一次；仍为空就说明只能走缓存锁死那条路。"
+                    )
+                }
+            }
+        }
+    }
+
+    private func apply(_ item: AdConfigCandidate) {
+        guard !isWorking else { return }
+        busyID = item.id
+        isWorking = true
+        let aggressiveNow = aggressive
+        let lockNow = lockReadOnly
+        DispatchQueue.global(qos: .userInitiated).async {
+            let res = AdConfigEngine.apply(candidate: item, aggressive: aggressiveNow, lockReadOnly: lockNow)
+            DispatchQueue.main.async {
+                busyID = nil
+                isWorking = false
+                ledgerVersion += 1
+                if res.ok {
+                    Haptic.shared.notify(.success)
+                } else {
+                    Haptic.shared.notify(.error)
+                    Alertinator.shared.alert(title: Self.isEn ? "Rewrite Failed" : "改写失败", body: res.message)
+                }
+            }
+        }
+    }
+
+    private func restore(filePath: String) {
+        guard !isWorking else { return }
+        busyID = filePath
+        isWorking = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let res = AdConfigEngine.restore(filePath: filePath)
+            DispatchQueue.main.async {
+                busyID = nil
+                isWorking = false
+                ledgerVersion += 1
+                if res.ok {
+                    Haptic.shared.notify(.success)
+                } else {
+                    Alertinator.shared.alert(title: Self.isEn ? "Restore Failed" : "还原失败", body: res.message)
+                }
+            }
+        }
+    }
+
+    private func restoreEverything() {
+        guard !isWorking else { return }
+        isWorking = true
+        let files = Set(AdConfigLedger.shared.allRecords().map { $0.filePath })
+        DispatchQueue.global(qos: .userInitiated).async {
+            var failed = 0
+            for f in files {
+                if !AdConfigEngine.restore(filePath: f).ok { failed += 1 }
+            }
+            DispatchQueue.main.async {
+                isWorking = false
+                ledgerVersion += 1
+                if failed == 0 {
+                    Haptic.shared.notify(.success)
+                } else {
+                    Alertinator.shared.alert(
+                        title: Self.isEn ? "Partially Restored" : "部分还原失败",
+                        body: Self.isEn ? "\(failed) file(s) could not be restored." : "有 \(failed) 个文件还原失败，可重试或手动恢复备份。"
+                    )
+                }
+            }
+        }
+    }
+}
+
+/// 概览区入口按钮：广告配置禁用
+private struct AdConfigEntryButton: View {
+    let action: () -> Void
+    @State private var applied: Int = AdConfigLedger.shared.totalCount()
+
+    private static var isEn: Bool { LocalizationManager.isEnglish }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "slider.horizontal.3")
+                Text(applied > 0
+                     ? (Self.isEn ? "Configs (\(applied))" : "广告配置 (\(applied))")
+                     : (Self.isEn ? "Configs" : "广告配置"))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .font(.subheadline)
+            .foregroundStyle(.purple)
+        }
+        .buttonStyle(.borderless)
+        .onReceive(NotificationCenter.default.publisher(for: AdConfigLedger.didChangeNotification)) { _ in
+            applied = AdConfigLedger.shared.totalCount()
+        }
+    }
+}
+
+private struct AdConfigRow: View {
+    let candidate: AdConfigCandidate
+    let isApplied: () -> Bool
+    let isBusy: Bool
+    let ledgerVersion: Int
+    let onApply: () -> Void
+    let onRestore: () -> Void
+
+    private static var isEn: Bool { LocalizationManager.isEnglish }
+
+    var body: some View {
+        let applied = isApplied()
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(candidate.keyDisplay)
+                    .font(.footnote.monospaced())
+                    .lineLimit(2)
+                Spacer(minLength: 4)
+                Text(applied ? (Self.isEn ? "OFF" : "已禁用") : (Self.isEn ? "on" : "未处理"))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(applied ? .green : .secondary)
+            }
+
+            Text("\(candidate.currentText) → \(candidate.proposedText)")
+                .font(.caption.monospaced())
+                .foregroundStyle(applied ? .green : .orange)
+
+            Text(Self.isEn ? candidate.reasonEN : candidate.reasonZH)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text(candidate.shortPath)
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .truncationMode(.head)
+
+            HStack(spacing: 10) {
+                if applied {
+                    Button {
+                        onRestore()
+                    } label: {
+                        Label(Self.isEn ? "Restore file" : "还原该文件", systemImage: "arrow.uturn.backward")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(isBusy)
+                } else {
+                    Button {
+                        onApply()
+                    } label: {
+                        Label(Self.isEn ? "Disable" : "禁用此项", systemImage: "nosign")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                    .tint(.orange)
+                    .disabled(isBusy)
+                }
+                if isBusy {
+                    ProgressView().controlSize(.mini)
+                }
+                Spacer()
+            }
+        }
+        .padding(.vertical, 2)
     }
 }

@@ -156,6 +156,12 @@
     - **安全链路（缺一不动）**：写入前整文件备份到 `Documents/AdConfigBackup`（FNV 哈希命名）→ 原位原子写入 → 立刻读回并反序列化校验目标键 → 不一致自动用备份回滚 → 成功后才记账；可选 `chmod 0444` 防 App 回写。还原按整个文件恢复并还原原权限，`AdConfigLedger` 持久化在 UserDefaults，杀后台/重装前不丢。
     - **边界**：服务端每次冷启硬拉、且不做本地缓存的 App 仍无效；`抖音极速版` / `红果短剧` 这类「广告即内容」不适合改配置，会伤功能。
 
+29. **修复「开屏广告缓存精准锁死」页面一点就闪退（字典重复键 trap）（`v1.0.14`）**
+    - **现象**：点进「功能修改 → 开屏广告缓存精准锁死」瞬间闪退，主界面其它功能正常。
+    - **真因**：`v1.0.12` 新增的 `exactAdSDKMap` 里 `"ubixad"` 被写了两遍。Swift 编译器对字典字面量重复键**不报错**，但 `Dictionary(dictionaryLiteral:)` 会在**第一次访问该字典时**直接 `Fatal error: Dictionary literal contains duplicate keys`。而这个表正是扫描开始时（`classifyAdFolder`）第一个被读的静态表 —— 于是「一进页面就崩」，且编译、语法检查、单元测试全都发现不了。
+    - **修复**：删除重复条目，`exactAdSDKMap` 恢复 99 条唯一键。
+    - **新增防呆**：`scripts/swift_dict_dup_check.py` —— 扫全仓库 `.swift` 的字典字面量，做括号配平（跳过字符串/注释）后比对顶层键，发现重复即退出码 1。已用合成样本验证脚本本身能抓到问题；当前仓库 74 个文件 0 处重复。
+
 ---
 
 ## English
@@ -294,4 +300,10 @@
     - **Token-based key matching, never bare substrings**: names are split into camelCase/separator tokens and must contain a standalone `ad` / `ads` / `splash` / `launchAd` / `openScreen` or an SDK brand token (`gdt`, `csj`, `pangle`, `ysadv`, …), while `adapt` / `add` / `address` / `admin` / `advance` / `adult` / `adjust` / `adobe` are excluded so adaptive/upload/address settings are never touched.
     - **Safety chain**: full-file backup to `Documents/AdConfigBackup` (FNV-named) → atomic in-place write → immediate read-back re-parse and value verification → automatic rollback from backup on mismatch → only then recorded. Optional `chmod 0444` to stop the app rewriting. Restore works per file and restores the original permission; `AdConfigLedger` persists in UserDefaults so killing the app loses nothing.
     - **Boundaries**: apps that hard-fetch on every cold launch without local caching stay unaffected; "ads are the content" apps (Douyin Lite, Hongguo) must not be neutralised this way.
+
+29. **Fixed instant crash when opening the splash-ad cache page (duplicate dictionary key trap) (`v1.0.14`)**
+    - **Symptom**: tapping "Tweaks → Splash Ad Cache Precise Lock" crashed the app instantly; everything else worked.
+    - **Root cause**: the `exactAdSDKMap` added in `v1.0.12` contained `"ubixad"` twice. Swift does not report duplicate dictionary-literal keys at compile time, but `Dictionary(dictionaryLiteral:)` traps with `Fatal error: Dictionary literal contains duplicate keys` on the **first access** to that dictionary — and that map is the very first static table read when scanning starts (`classifyAdFolder`), so the page died on entry while compilation, syntax checks and unit tests all stayed green.
+    - **Fix**: removed the duplicate entry; `exactAdSDKMap` is back to 99 unique keys.
+    - **New guard**: `scripts/swift_dict_dup_check.py` walks every `.swift` file in the repo, bracket-matches each `= [...]` literal (skipping strings and comments) and compares top-level keys, exiting 1 on duplicates. Verified against a synthetic broken sample; the current tree reports 0 duplicates across 74 files.
 

@@ -1397,7 +1397,6 @@ struct AdCacheBlockerView: View {
         "ysadvsdkcacheimages": ("自研广告 SDK 图片缓存 (YSAdvSDK)", "In-house Ad Images (YSAdvSDK)"),
         "ysadvsdkcacheinfo": ("自研广告 SDK 配置缓存 (YSAdvSDK)", "In-house Ad Info (YSAdvSDK)"),
         "hugeadcreativecache": ("大尺寸广告素材缓存", "Huge Ad Creative Cache"),
-        "ubixad": ("优比客思聚合广告", "Ubix Ad"),
         "qubixmediation": ("优比客思聚合（mediation）", "Ubix Mediation"),
         "com.ubix.mediation.ios": ("优比客思聚合配置", "Ubix Mediation Config"),
         "com.pinterest.pindiskcache.cnlaunchsplashfilediskcache": ("菜鸟开屏广告缓存 (CNLaunchSplash)", "Cainiao Launch Splash Cache")
